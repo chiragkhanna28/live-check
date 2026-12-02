@@ -25,7 +25,7 @@ Public pages: `/` (website), `/support`, `/privacy`, `/terms`. Publisher and con
 
 Content is grouped by component, with the field each item is picked in (for example **Category field**). Items with the same problem share one next step. A field that the layout does not name is shown as **Linked content**.
 
-The page tree shows where each page stands: **Published**, **Partly published**, **Unpublished changes**, **Draft**, **Published, newer draft**, **Not published**, **Held back**, **Should not be live**, **Not in this language** or **Couldn't check**. Pages first get a light status (is the page live, is it a draft); **Live, not checked** means its content was not read yet. Selecting a page checks it and shows its result. The selected page is also where a scan starts (**Scan from**); **Check now** with **Include pages below** checks several pages at a time, shares requests and repeated items between them, and shows an overview.
+The page tree shows where each page stands: **Published**, **Partly published**, **Unpublished changes**, **Draft**, **Published, newer draft**, **Not published**, **Held back**, **Should not be live**, **Not in this language** or **Couldn't check**. Pages first get a light status (is the page live, is it a draft); **Live, not checked** means its content was not read yet. Selecting a page checks it and shows its result. The selected page is also where a scan starts (**Scan from**); **Check now** with **Include pages below** and **Check all languages** checks several pages at a time, shares requests and repeated items between them, and shows an overview.
 
 A source that can't be read gives **Couldn't check**, never **Not live yet**.
 

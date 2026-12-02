@@ -54,14 +54,22 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
   const client = useMarketplaceClient();
   const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
   const site = sites.find((s) => s.id === siteId);
-  const [languages, setLanguages] = useState<string[]>(sites[0]?.languages.slice(0, 1) ?? []);
-  const treeLanguage = languages[0] ?? site?.languages[0] ?? "en";
+  const [chosen, setChosen] = useState<string>();
+  /** The one language of the page tree and of the page shown. */
+  const language = chosen && site?.languages.includes(chosen) ? chosen : (site?.languages[0] ?? "en");
+  const severalLanguages = (site?.languages.length ?? 0) > 1;
+  const languageName = (code: string) => {
+    const name = site?.languageNames[code];
+    return name && name !== code ? `${name} (${code})` : code;
+  };
+  const [allLanguages, setAllLanguages] = useState(false);
+  /** The languages of a scan. */
+  const languages = allLanguages && site ? site.languages : [language];
   const [tree, setTree] = useState<{ key: string; children?: PageNode[]; error?: string }>();
   const [selected, setSelected] = useState<PageNode>();
   /** Where a scan starts: the page last selected in the tree, or Home. */
   const [start, setStart] = useState<PageNode>();
   const [includeBelow, setIncludeBelow] = useState(true);
-  const [viewLanguage, setViewLanguage] = useState<string>();
   const [scan, setScan] = useState<Scan>();
   const [store, setStore] = useState(() => new ResultStore());
   const snapshot = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
@@ -72,25 +80,24 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
   const root: PageNode | undefined = homeId
     ? { id: homeId, name: "Home", hasChildren: true, hasPresentation: true }
     : undefined;
-  const treeKey = `${siteId}|${treeLanguage}`;
+  const treeKey = `${siteId}|${language}`;
   const running = scan?.phase === "running";
-  const language = viewLanguage && languages.includes(viewLanguage) ? viewLanguage : treeLanguage;
 
   useEffect(() => {
     if (!homeId) return;
     let cancelled = false;
-    listChildren(client, contextId, siteId, homeId, treeLanguage)
+    listChildren(client, contextId, siteId, homeId, language)
       .then((children) => {
         if (cancelled) return;
         setTree({ key: treeKey, children });
         const home: PageNode = { id: homeId, name: "Home", hasChildren: true, hasPresentation: true };
-        showPages(api, store, [home, ...children.slice(0, LEVEL_STEP)], treeLanguage);
+        showPages(api, store, [home, ...children.slice(0, LEVEL_STEP)], language);
       })
       .catch((e: Error) => !cancelled && setTree({ key: treeKey, error: e.message }));
     return () => {
       cancelled = true;
     };
-  }, [client, contextId, homeId, siteId, treeKey, treeLanguage, api, store]);
+  }, [client, contextId, homeId, siteId, treeKey, language, api, store]);
 
   // Leaving the page stops a running check.
   useEffect(() => () => abort.current?.abort(), []);
@@ -112,12 +119,17 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
 
   function open(page: PageNode, lang = language) {
     setSelected(page);
-    setViewLanguage(lang);
+    setChosen(lang);
     void checkOne(page, lang);
   }
 
+  function changeLanguage(code: string) {
+    setChosen(code);
+    if (selected) void checkOne(selected, code);
+  }
+
   async function runScanFrom(from: PageNode) {
-    if (!siteName || !homeId || !root || languages.length === 0) return;
+    if (!siteName || !homeId || !root) return;
     const controller = new AbortController();
     abort.current = controller;
     const { signal } = controller;
@@ -126,7 +138,7 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
     const reads = createReads(scanApi, SCAN_WINDOW_MS);
     setError(undefined);
     setSelected(undefined);
-    if (from.id === root.id) store.clear();
+    if (from.id === root.id && includeBelow) store.clear();
     const scope = new Set<string>();
     let progress: Scan = { phase: "running", done: 0, found: 0, listed: false, truncated: false, scope };
     setScan(progress);
@@ -135,7 +147,8 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
     async function* jobs(): AsyncGenerator<ScanJob> {
       for (const lang of languages) {
         let count = 0;
-        for await (const page of walkPages(client, contextId, siteId, from, lang, signal)) {
+        const pages = includeBelow ? walkPages(client, contextId, siteId, from, lang, signal) : [from];
+        for await (const page of pages) {
           if (++count > PAGE_LIMIT) {
             progress = { ...progress, truncated: true };
             break;
@@ -185,7 +198,7 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
   const causes = useMemo(() => (running ? [] : rootCauses(scanned)), [running, scanned]);
   const affected = useMemo(() => new Map(causes.map((c) => [`${c.item.id}|${c.language}`, c.pages.length])), [causes]);
   const stateFor = (pageId: string) => {
-    const entry = snapshot.get(pageId, treeLanguage);
+    const entry = snapshot.get(pageId, language);
     return entry?.checking ? "checking" : (entry?.state ?? entry?.quick);
   };
   const from = start ?? root;
@@ -193,10 +206,10 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
 
   function checkNow() {
     if (!from) return;
-    if (includeBelow) return void runScanFrom(from);
-    // One page: its result is the whole answer.
+    if (includeBelow || allLanguages) return void runScanFrom(from);
+    // One page in one language: its result is the whole answer.
     setSelected(from);
-    for (const lang of languages) void checkOne(from, lang, true);
+    void checkOne(from, language, true);
   }
   const hasOverview = Boolean(scan);
 
@@ -216,7 +229,8 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
             disabled={running}
             onValueChange={(value) => {
               setSiteId(value);
-              setLanguages(sites.find((s) => s.id === value)?.languages.slice(0, 1) ?? []);
+              setChosen(undefined);
+              setAllLanguages(false);
               setSelected(undefined);
               setStart(undefined);
               setScan(undefined);
@@ -237,32 +251,28 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
           </Select>
         </div>
 
-        <fieldset className="flex flex-col gap-1.5 text-base" disabled={running}>
-          <legend className="mb-1.5 text-sm font-semibold">Languages</legend>
-          {site?.languages.map((code) => (
-            <label key={code} className="flex cursor-pointer items-center gap-2.5">
-              <Checkbox
-                checked={languages.includes(code)}
-                disabled={running}
-                onCheckedChange={(checked) =>
-                  setLanguages((prev) =>
-                    checked === true
-                      ? (site?.languages ?? []).filter((l) => l === code || prev.includes(l))
-                      : prev.filter((l) => l !== code),
-                  )
-                }
-              />
-              {site.languageNames[code] ?? code} ({code})
-            </label>
-          ))}
-        </fieldset>
+        {severalLanguages && (
+          <div className="flex flex-col gap-1">
+            <Label className="text-sm font-semibold">Language</Label>
+            <Select value={language} onValueChange={changeLanguage}>
+              <SelectTrigger size="sm" className="w-full" aria-label="Language">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {site?.languages.map((code) => (
+                  <SelectItem key={code} value={code}>
+                    {languageName(code)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
 
         <Separator />
         <p className="-mb-2 text-sm">
           <span className="font-semibold">Pages</span>
-          {(site?.languages.length ?? 0) > 1 && (
-            <span className="text-subtle-text"> · status in {site?.languageNames[treeLanguage] ?? treeLanguage}</span>
-          )}
+          {severalLanguages && <span className="text-subtle-text"> · status in {languageName(language)}</span>}
         </p>
         {!root ? (
           <Alert variant="warning">
@@ -281,17 +291,17 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
               client={client}
               contextId={contextId}
               siteId={siteId}
-              language={treeLanguage}
+              language={language}
               root={root}
               rootChildren={tree.children}
               selectedId={selected?.id}
               onSelect={(page) => {
                 // The running scan keeps its own start.
                 if (!running) setStart(page);
-                open(page, treeLanguage);
+                open(page, language);
               }}
               stateFor={stateFor}
-              onShow={(pages) => showPages(api, store, pages, treeLanguage)}
+              onShow={(pages) => showPages(api, store, pages, language)}
             />
           </div>
         )}
@@ -314,6 +324,12 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
               <Checkbox checked={includeBelow} disabled={running} onCheckedChange={(checked) => setIncludeBelow(checked === true)} />
               Include pages below
             </label>
+            {severalLanguages && (
+              <label className="flex cursor-pointer items-center gap-2.5">
+                <Checkbox checked={allLanguages} disabled={running} onCheckedChange={(checked) => setAllLanguages(checked === true)} />
+                Check all languages
+              </label>
+            )}
           </div>
         )}
         {running ? (
@@ -322,7 +338,7 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
             Stop
           </Button>
         ) : (
-          <Button onClick={checkNow} disabled={!from || languages.length === 0 || (!includeBelow && !from.hasPresentation)}>
+          <Button onClick={checkNow} disabled={!from || (!includeBelow && !from.hasPresentation)}>
             <Icon path={mdiMagnifyScan} aria-hidden />
             Check now
           </Button>
@@ -360,7 +376,7 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
               failures={snapshot.failures}
               siteName={siteName ?? "site"}
               running={running}
-              showLanguage={(site?.languages.length ?? 0) > 1}
+              showLanguage={severalLanguages}
               causes={causes}
               onOpen={(r) =>
                 open({ id: r.page.id, name: r.page.name, path: r.page.path, hasChildren: false, hasPresentation: true }, r.language)
@@ -373,11 +389,8 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
             key={selected.id}
             page={selected}
             entry={snapshot.get(selected.id, language)}
-            language={language}
-            languages={languages}
-            languageName={(code) => site?.languageNames[code] ?? code}
+            languageLabel={severalLanguages ? languageName(language) : undefined}
             sharedPages={(id) => affected.get(`${id}|${language}`) ?? 1}
-            onLanguage={(code) => open(selected, code)}
             onCheck={() => void checkOne(selected, language, true)}
             onBack={hasOverview ? () => setSelected(undefined) : undefined}
           />
@@ -394,7 +407,7 @@ function SiteCheck({ api, previewId, contextId, sites }: { api: Api; previewId: 
                 title="Ready when you are"
                 description="Select a page to see what is live and what needs publishing, or scan from the page shown under Scan from."
                 actions={
-                  <Button variant="outline" disabled={!from || languages.length === 0 || (!includeBelow && !from.hasPresentation)} onClick={checkNow}>
+                  <Button variant="outline" disabled={!from || (!includeBelow && !from.hasPresentation)} onClick={checkNow}>
                     <Icon path={mdiMagnifyScan} aria-hidden />
                     Check from {from?.displayName || from?.name || "Home"}
                   </Button>

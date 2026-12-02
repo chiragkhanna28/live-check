@@ -3,10 +3,10 @@
 import { mdiArrowLeft, mdiRefresh } from "@mdi/js";
 import { PageResultView } from "@/components/page-result";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Icon } from "@/lib/icon";
 import type { Entry } from "@/lib/result-store";
 import type { PageNode } from "@/lib/site";
@@ -16,21 +16,16 @@ import { cn } from "@/lib/utils";
 export function PageView({
   page,
   entry,
-  language,
-  languages,
-  languageName,
+  languageLabel,
   sharedPages,
-  onLanguage,
   onCheck,
   onBack,
 }: {
   page: PageNode;
   entry: Entry | undefined;
-  language: string;
-  languages: string[];
-  languageName: (code: string) => string;
+  /** Only on a site with several languages. */
+  languageLabel?: string;
   sharedPages: (itemId: string) => number;
-  onLanguage: (code: string) => void;
   onCheck: () => void;
   /** Only when there is an overview to go back to. */
   onBack?: () => void;
@@ -51,6 +46,11 @@ export function PageView({
           {(result?.page.path ?? page.path) && (
             <p className="text-xs break-words text-subtle-text">{result?.page.path ?? page.path}</p>
           )}
+          {languageLabel && (
+            <Badge colorScheme="primary" className="mt-2 rounded-full px-3 whitespace-normal">
+              {languageLabel}
+            </Badge>
+          )}
         </div>
         {page.hasPresentation && (
           <Button size="sm" variant="outline" onClick={onCheck} disabled={entry?.checking}>
@@ -60,23 +60,6 @@ export function PageView({
         )}
       </header>
 
-      {languages.length > 1 && (
-        <ToggleGroup
-          type="single"
-          variant="rounded"
-          size="sm"
-          value={language}
-          onValueChange={(code) => code && onLanguage(code)}
-          aria-label="Language"
-          className="flex-wrap gap-1"
-        >
-          {languages.map((code) => (
-            <ToggleGroupItem key={code} value={code} className="flex-none">
-              {languageName(code)}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      )}
       </Card>
 
       {!page.hasPresentation ? (
