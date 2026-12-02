@@ -1,0 +1,48 @@
+{
+  "name": "live-check",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sitecore Marketplace app: shows which items on a SitecoreAI page are published to Experience Edge, and why others are not.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/tailwind-classes.mjs && node scripts/dev.mjs --port 3100",
+    "build": "next build --webpack",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "audit": "npm audit --audit-level=high --omit=dev",
+    "licenses": "node scripts/check-licenses.mjs",
+    "sbom": "npm sbom --sbom-format cyclonedx --omit=dev > sbom.json",
+    "verify": "npm run typecheck && npm run lint && npm test && npm run build && npm run audit && npm run licenses",
+    "prebuild": "node scripts/tailwind-classes.mjs"
+  },
+  "dependencies": {
+    "@mdi/js": "^7.4.47",
+    "@sitecore-marketplace-sdk/client": "0.5.0",
+    "@sitecore-marketplace-sdk/xmc": "0.5.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "2.1.1",
+    "next": "16.4.6",
+    "radix-ui": "^1.8.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "3.7.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^24.2.0",
+    "@types/react": "^19.1.9",
+    "@types/react-dom": "19.2.3",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "postcss": "^8.5.32",
+    "tailwindcss": "^4.3.5",
+    "typescript": "5.9.2"
+  },
+  "overrides": {
+    "sharp": "file:./vendor/sharp-stub"
+  }
+}

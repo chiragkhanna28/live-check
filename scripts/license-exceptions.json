@@ -1,0 +1,4 @@
+{
+  "_comment": "Every entry needs a reason and a status. PENDING entries are printed as warnings on every run until resolved.",
+  "exceptions": []
+}

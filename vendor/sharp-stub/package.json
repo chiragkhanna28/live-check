@@ -1,0 +1,8 @@
+{
+  "name": "sharp",
+  "version": "0.0.0-stub",
+  "description": "Empty stand-in for sharp. Next.js lists sharp as an optional image-optimisation dependency; this app sets images.unoptimized, so sharp is never loaded. The stub keeps sharp's LGPL-licensed native binaries out of the install and the deployment.",
+  "license": "MIT",
+  "private": true,
+  "main": "index.js"
+}
