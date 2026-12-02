@@ -1,6 +1,8 @@
 import type { ItemResult, PageResult } from "./check-page.ts";
 import { STATUS_ORDER, type Status } from "./verdict.ts";
 
+export { readableName } from "./display.ts";
+
 /** The plain-language answer for one page: what to publish, split into the page and its content. */
 export interface Line {
   label: string;
@@ -70,9 +72,4 @@ export function summarize(r: PageResult): Summary {
   const lines: Line[] = [{ label: "Page", text: PAGE_TEXT[page?.status ?? "unknown"], status: page?.status ?? "unknown" }];
   if (content.length > 0) lines.push({ label: "Content on the page", text: contentText(content), status: worstOf(content) });
   return { headline, status: pageStatus(r), lines };
-}
-
-/** "ContentBlock" → "Content Block". */
-export function readableName(name: string): string {
-  return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ");
 }

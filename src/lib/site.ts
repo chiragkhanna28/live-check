@@ -133,32 +133,24 @@ export async function listChildren(
     }));
 }
 
-/** The start page and, when asked, every page below it (up to `limit`). */
-export async function listPages(
+/** The start page and every page below it, as they are found. */
+export async function* walkPages(
   client: ClientSDK,
   contextId: string,
   siteId: string,
   start: PageNode,
-  includeChildren: boolean,
   language: string,
-  limit: number,
   signal: AbortSignal,
-): Promise<{ pages: PageNode[]; truncated: boolean }> {
-  const pages: PageNode[] = start.hasPresentation ? [start] : [];
-  if (!includeChildren) return { pages, truncated: false };
+): AsyncGenerator<PageNode> {
+  if (start.hasPresentation) yield start;
   const queue = [start.id];
   const seen = new Set(queue);
-  while (queue.length > 0 && !signal.aborted) {
-    const parent = queue.shift() as string;
+  for (let parent = queue.shift(); parent !== undefined && !signal.aborted; parent = queue.shift()) {
     for (const child of await listChildren(client, contextId, siteId, parent, language)) {
       if (seen.has(child.id)) continue;
       seen.add(child.id);
-      if (child.hasPresentation) {
-        if (pages.length >= limit) return { pages, truncated: true };
-        pages.push(child);
-      }
+      if (child.hasPresentation) yield child;
       if (child.hasChildren) queue.push(child.id);
     }
   }
-  return { pages, truncated: false };
 }

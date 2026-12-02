@@ -1,6 +1,6 @@
 {
   "name": "live-check",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Sitecore Marketplace app: shows which items on a SitecoreAI page are published to Experience Edge, and why others are not.",
   "engines": {

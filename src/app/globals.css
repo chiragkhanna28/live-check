@@ -632,3 +632,56 @@
     --shadow-inset: inset 0 2px 4px 0 rgba(255, 255, 255, 0.06);
     --shadow-elevated: rgba(255, 255, 255, 0.1) 0px 0px 0px 1px, rgba(255, 255, 255, 0.2) 0px 5px 10px, rgba(255, 255, 255, 0.4) 0px 15px 40px;
 }
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+}
+
+/* LiveCheck: surfaces built from Blok tokens, so they follow the theme. */
+:root {
+  color-scheme: light;
+  --lc-glow: color-mix(in srgb, var(--color-primary-500) 9%, transparent);
+  --lc-glow-2: color-mix(in srgb, var(--color-success-400) 8%, transparent);
+}
+.dark {
+  color-scheme: dark;
+  --lc-glow: color-mix(in srgb, var(--color-primary-500) 20%, transparent);
+  --lc-glow-2: color-mix(in srgb, var(--color-success-400) 9%, transparent);
+  /* Blok's dark shadows are white and read as a haze on large surfaces. */
+  --shadow-small: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --shadow-default: 0 1px 3px 0 rgba(0, 0, 0, 0.5);
+  --shadow-medium: 0 4px 10px -1px rgba(0, 0, 0, 0.5);
+  --shadow-large: 0 10px 24px -4px rgba(0, 0, 0, 0.55);
+  --shadow-extraLarge: 0 20px 40px -8px rgba(0, 0, 0, 0.6);
+}
+body {
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+.lc-canvas {
+  background:
+    radial-gradient(60rem 26rem at 12% -8rem, var(--lc-glow), transparent 70%),
+    radial-gradient(48rem 22rem at 96% -6rem, var(--lc-glow-2), transparent 70%),
+    var(--muted);
+}
+@keyframes lc-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lc-rise {
+    animation: lc-rise 240ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

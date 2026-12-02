@@ -18,14 +18,15 @@ const MIN_GAP_MS = 100;
 const RETRIES = 3;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Runs at most maxConcurrent tasks at once, started at least minGapMs apart. */
+/** Runs at most maxConcurrent tasks at once, started at least minGapMs apart. Urgent tasks go before the waiting ones. */
 export function createLimiter(maxConcurrent = MAX_CONCURRENT, minGapMs = MIN_GAP_MS) {
   let active = 0;
   let nextStart = 0;
   const waiting: (() => void)[] = [];
-  return async <T>(task: () => Promise<T>): Promise<T> => {
-    if (active >= maxConcurrent) await new Promise<void>((resolve) => waiting.push(resolve));
-    else active++;
+  return async <T>(task: () => Promise<T>, urgent = false): Promise<T> => {
+    if (active >= maxConcurrent) {
+      await new Promise<void>((resolve) => (urgent ? waiting.unshift(resolve) : waiting.push(resolve)));
+    } else active++;
     try {
       const now = Date.now();
       const start = Math.max(now, nextStart);
@@ -70,7 +71,8 @@ export function graphqlPayload<T>(res: unknown): Payload<T> {
 
 type Endpoint = "xmc.authoring.graphql" | "xmc.preview.graphql" | "xmc.live.graphql";
 
-export function createApi(client: ClientSDK, ids: { live: string; preview: string }): Api {
+/** `urgent`: for what the user is waiting for, so it isn't held up by a running scan. `signal`: stops sending requests. */
+export function createApi(client: ClientSDK, ids: { live: string; preview: string }, urgent = false, signal?: AbortSignal): Api {
   const call =
     (endpoint: Endpoint, sitecoreContextId: string): Query =>
     async <T>(query: string, variables: Record<string, unknown>) => {
@@ -79,6 +81,8 @@ export function createApi(client: ClientSDK, ids: { live: string; preview: strin
       for (let attempt = 0; ; attempt++) {
         try {
           return await limit(async () => {
+            // A stopped scan sends nothing more, even what was already waiting.
+            if (signal?.aborted) throw new Error("Stopped.");
             const res = await client.mutate(endpoint, {
               params: { query: { sitecoreContextId }, body: { query, variables } },
             });
@@ -86,7 +90,7 @@ export function createApi(client: ClientSDK, ids: { live: string; preview: strin
             if (payload.errors?.length) throw new GraphQLError(payload.errors[0]?.message ?? "GraphQL error");
             if (!payload.data) throw new Error("SitecoreAI returned no data.");
             return payload.data;
-          });
+          }, urgent);
         } catch (e) {
           if (attempt >= RETRIES || e instanceof GraphQLError || !isTemporary(e)) throw e;
           await sleep(500 * 2 ** attempt);

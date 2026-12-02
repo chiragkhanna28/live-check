@@ -50,7 +50,7 @@ function result(fields: unknown, statuses: Record<number, Status> = {}, changed:
 const view = (r: PageResult) =>
   contentGroups(r).map((g) => ({
     title: g.title,
-    content: g.content,
+    content: g.datasource?.name,
     bunches: g.bunches.map((b) => [b.next, ...b.rows.map((x) => `${x.source}: ${x.items.map((i) => i.name).join(", ")}`)]),
   }));
 const find = (r: PageResult, n: number) => r.items.find((i) => i.id === id(n)) as ItemResult;
@@ -66,7 +66,7 @@ test("one component is one group, with the field of each item and one next step"
 
 test("live items are left out, and the component still says what it shows", () =>
   assert.deepEqual(view(result(FIELDS, { 2: "live", 3: "live", 4: "live" })), [
-    { title: "Product Highlight", content: "Item 2", bunches: [["Publish this item in en.", "Features field: Item 5"]] },
+    { title: "Product Highlight", content: "Item 2", bunches: [['Publish "Item 5" in en.', "Features field: Item 5"]] },
   ]));
 
 test("different problems and changed fields are not combined", () => {
@@ -85,8 +85,17 @@ test("GraphQL-shaped contents give the same fields, without wrapper names", () =
     },
   };
   assert.deepEqual(view(result(gql))[0]?.bunches, [
-    ["Publish these 4 items in en.", "Main content: Item 2", "category field: Item 3", "features field: Item 4, Item 5"],
+    ["Publish these 4 items in en.", "Main content: Item 2", "Category field: Item 3", "Features field: Item 4, Item 5"],
   ]);
+});
+
+test("content and its image are one entry with one next step", () => {
+  const r = result(FIELDS, { 3: "live", 4: "live" });
+  find(r, 5).reason = "Visitors can't see this image: it is not on the live site yet.";
+  const [group] = contentGroups(r);
+  assert.equal(group?.bunches.length, 1);
+  assert.equal(group?.bunches[0]?.reason, "Visitors can't see these 2 items yet: they were not found on the live site.");
+  assert.equal(group?.bunches[0]?.next, "Publish these 2 items in en.");
 });
 
 test("a nested item names the whole chain", () => {
@@ -104,3 +113,16 @@ test("an item that only the live page uses says so", () =>
     sourceLabel({ component: "A", dataSource: "", isDatasource: false, field: "Features", liveOnly: true }),
     "Features field (live version only)",
   ));
+
+test("with a live datasource, the card says exactly what is missing", () => {
+  const [one] = contentGroups(result(FIELDS, { 2: "live", 3: "live", 4: "live" }));
+  assert.equal(one?.datasourceLive, true);
+  assert.equal(one?.bunches[0]?.reason, "1 item picked in the Features field is not on the live site yet.");
+  const [more] = contentGroups(result(FIELDS, { 2: "live" }));
+  assert.equal(more?.bunches[0]?.reason, "3 items picked in the Category field and Features field are not on the live site yet.");
+  const [none] = contentGroups(result(FIELDS));
+  assert.equal(none?.datasourceLive, false);
+  assert.equal(none?.bunches[0]?.reason, "why not-published");
+  const [changed] = contentGroups(result(FIELDS, { 2: "live", 3: "live", 4: "live", 5: "waiting" }));
+  assert.equal(changed?.bunches[0]?.reason, "why waiting");
+});

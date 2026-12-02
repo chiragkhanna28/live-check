@@ -1,19 +1,24 @@
 "use client";
 
-import { mdiChevronDown, mdiChevronRight, mdiFileDocumentOutline, mdiFolderOutline, mdiHomeOutline } from "@mdi/js";
+import { mdiChevronDown, mdiChevronRight, mdiFolderOutline } from "@mdi/js";
 import type { ClientSDK } from "@sitecore-marketplace-sdk/client";
 import { useState } from "react";
+import { PageStateIcon, PageStateText } from "@/components/page-state-label";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/lib/icon";
+import type { PageState } from "@/lib/page-state";
 import { cn } from "@/lib/utils";
 import { type PageNode, listChildren } from "@/lib/site";
 
 /**
  * Site page tree in the style of the SitecoreAI Pages sitemap / tree list:
- * chevron, item icon and name per row, indentation guides, purple selection.
- * Children load on expand (xmc.sites.listPageChildren). The Marketplace SDK and
+ * chevron, publishing status and name per row, indentation guides, purple selection.
+ * Children load on expand (xmc.sites.listPageChildren) and are shown in steps. The Marketplace SDK and
  * Blok provide no tree component, so this is built from Blok tokens and icons.
  */
+/** Pages of one level shown at a time. */
+export const LEVEL_STEP = 50;
+
 export interface PageTreeProps {
   client: ClientSDK;
   contextId: string;
@@ -25,12 +30,16 @@ export interface PageTreeProps {
   selectedId?: string;
   disabled?: boolean;
   onSelect: (page: PageNode) => void;
+  /** Publishing status of a page. */
+  stateFor: (pageId: string) => PageState | "checking" | undefined;
+  /** Called when a level is opened, so its pages can be checked. */
+  onShow: (pages: PageNode[]) => void;
 }
 
 export function PageTree(props: PageTreeProps) {
   return (
     <ul role="tree" aria-label="Site pages" className="text-sm">
-      <TreeNode {...props} node={props.root} depth={0} isRoot initialChildren={props.rootChildren} />
+      <TreeNode {...props} node={props.root} depth={0} initialChildren={props.rootChildren} />
     </ul>
   );
 }
@@ -42,19 +51,20 @@ function TreeNode({
   language,
   node,
   depth,
-  isRoot = false,
   selectedId,
   disabled,
   onSelect,
+  stateFor,
+  onShow,
   initialChildren,
 }: Omit<PageTreeProps, "root" | "rootChildren"> & {
   node: PageNode;
   depth: number;
-  isRoot?: boolean;
   initialChildren?: PageNode[];
 }) {
   const [open, setOpen] = useState(Boolean(initialChildren));
   const [children, setChildren] = useState<PageNode[] | undefined>(initialChildren);
+  const [shown, setShown] = useState(LEVEL_STEP);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -65,7 +75,9 @@ function TreeNode({
     setLoading(true);
     setError(undefined);
     try {
-      setChildren(await listChildren(client, contextId, siteId, node.id, language));
+      const loaded = await listChildren(client, contextId, siteId, node.id, language);
+      setChildren(loaded);
+      onShow(loaded.slice(0, LEVEL_STEP));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -74,13 +86,14 @@ function TreeNode({
   }
 
   const selected = node.id === selectedId;
-  const icon = isRoot ? mdiHomeOutline : node.hasPresentation ? mdiFileDocumentOutline : mdiFolderOutline;
+  const state = node.hasPresentation ? stateFor(node.id) : undefined;
+  const status = state && state !== "checking" ? state : undefined;
 
   return (
     <li role="treeitem" aria-expanded={node.hasChildren ? open : undefined} aria-selected={selected}>
       <div
         className={cn(
-          "group flex h-8 items-center gap-1 rounded-md pr-2 transition-colors",
+          "group flex items-center gap-1 rounded-lg py-1.5 pr-2 transition-colors",
           selected ? "bg-primary-bg text-primary-fg" : "text-body-text hover:bg-subtle-bg",
         )}
         style={{ paddingLeft: depth * 20 + 4 }}
@@ -105,17 +118,28 @@ function TreeNode({
           type="button"
           disabled={disabled}
           onClick={() => onSelect(node)}
-          title={node.path}
+          title={status ? `${status.label}: ${status.hint}` : node.path}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 rounded px-1 text-left focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed",
+            "flex min-w-0 flex-1 items-center gap-2.5 rounded px-1 text-left focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed",
             selected && "font-semibold",
           )}
         >
-          <Icon
-            path={icon}
-            className={cn("size-4 shrink-0", selected ? "text-primary-fg" : "text-subtle-text")}
-          />
-          <span className="truncate">{node.displayName || node.name}</span>
+          {node.hasPresentation ? (
+            <PageStateIcon state={state} />
+          ) : (
+            <span className="flex size-7 shrink-0 items-center justify-center">
+              <Icon path={mdiFolderOutline} className="size-5 text-subtle-text" aria-hidden />
+            </span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{node.displayName || node.name}</span>
+            {node.hasPresentation && <PageStateText state={state} />}
+          </span>
+          {status?.detail && (
+            <span className="shrink-0 rounded-full bg-warning-bg px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-warning-fg">
+              {status.detail}
+            </span>
+          )}
         </button>
       </div>
       {error && (
@@ -131,7 +155,7 @@ function TreeNode({
             className="pointer-events-none absolute top-0 bottom-1 w-px bg-border-color"
             style={{ left: depth * 20 + 16 }}
           />
-          {children.map((child) => (
+          {children.slice(0, shown).map((child) => (
             <TreeNode
               key={child.id}
               client={client}
@@ -143,8 +167,24 @@ function TreeNode({
               selectedId={selectedId}
               disabled={disabled}
               onSelect={onSelect}
+              stateFor={stateFor}
+              onShow={onShow}
             />
           ))}
+          {children.length > shown && (
+            <li role="none" style={{ paddingLeft: (depth + 1) * 20 + 34 }}>
+              <button
+                type="button"
+                className="py-1 text-xs text-primary-fg underline"
+                onClick={() => {
+                  onShow(children.slice(shown, shown + LEVEL_STEP));
+                  setShown(shown + LEVEL_STEP);
+                }}
+              >
+                Show more ({children.length - shown})
+              </button>
+            </li>
+          )}
         </ul>
       )}
       {open && children && children.length === 0 && (

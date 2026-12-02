@@ -1,8 +1,9 @@
-import { type Api, GraphQLError, type Query } from "./api.ts";
-import { type EdgeField, type FieldDifference, diffFields, normalizeValue } from "./compare.ts";
+import type { Api, Query } from "./api.ts";
+import { type FieldDifference, diffFields, normalizeValue } from "./compare.ts";
 import { type ComponentChanges, NO_CHANGES, compareComponents, countChanges, originOf, publishStep } from "./components.ts";
-import { sameWords } from "./display.ts";
+import { readableName, sameWords } from "./display.ts";
 import { type LayoutModel, type Use, isGuid, normalizeId, readLayout, routePathFor } from "./layout.ts";
+import { type RawField, type Reads, chunks, createReads } from "./reads.ts";
 import {
   type AuthoringFacts,
   type EdgeState,
@@ -32,6 +33,10 @@ export interface ItemResult extends Verdict {
   path: string;
   isPage: boolean;
   components: string[];
+  /** On Experience Edge live in some version. Undefined: could not be read. */
+  onLive?: boolean;
+  /** Workflow state of the latest version, when that state is not final. */
+  draftState?: string;
   /** Where the page uses it, in page order. Empty when that is not known. */
   uses: Use[];
   differences: FieldDifference[];
@@ -39,7 +44,7 @@ export interface ItemResult extends Verdict {
   formattingOnly: boolean;
 }
 export interface PageResult {
-  page: PageRef & { path: string };
+  page: PageRef & { path: string; /** Path of the site that holds the page. */ sitePath?: string };
   language: string;
   checkedAt: string;
   status: Status;
@@ -51,11 +56,7 @@ export interface PageResult {
   notes: string[];
 }
 
-const BATCH = 10;
 const MAX_ITEMS = 200;
-
-const chunks = <T>(list: T[]) =>
-  Array.from({ length: Math.ceil(list.length / BATCH) }, (_, i) => list.slice(i * BATCH, (i + 1) * BATCH));
 
 /** Standard fields, read with the documented single-field read `field(name:)`. */
 const ANCESTOR_FIELDS = { never: "__Never publish", pub: "__Publish", unpub: "__Unpublish" };
@@ -68,8 +69,7 @@ const FACT_FIELDS = {
   state: "__Workflow state",
 };
 
-type RawField = { value: string | null } | null;
-type RawItem = { itemId: string; name: string; path: string; fields?: unknown; final?: RawField } & Partial<
+type FactItem = { itemId: string; name: string; path: string; fields?: unknown } & Partial<
   Record<keyof typeof FACT_FIELDS, RawField>
 >;
 
@@ -78,65 +78,28 @@ const aliases = (fields: Record<string, string>) =>
     .map(([alias, name]) => `${alias}: field(name: "${name}") { value }`)
     .join(" ");
 
-/** Aliased `item` lookups by ID or path, BATCH per request. Keys of a failed request are left out of the map. */
-async function authoringItems(
-  api: Api,
-  keys: string[],
-  language: string,
-  body: string,
-  onError: (e: Error) => void,
-): Promise<Map<string, RawItem | null>> {
-  const out = new Map<string, RawItem | null>();
-  await Promise.all(
-    chunks([...new Set(keys)]).map(async (chunk) => {
-      const variables: Record<string, unknown> = { lang: language };
-      const defs = chunk.map((key, i) => {
-        variables[`k${i}`] = key;
-        return `$k${i}: ${key.startsWith("/") ? "String" : "ID"}!`;
-      });
-      const parts = chunk.map((key, i) => {
-        const by = key.startsWith("/") ? "path" : "itemId";
-        return `k${i}: item(where: { ${by}: $k${i}, language: $lang }) { itemId name path ${body} }`;
-      });
-      try {
-        const data = await api.authoring<Record<string, RawItem | null>>(
-          `query Items($lang: String!, ${defs.join(", ")}) { ${parts.join(" ")} }`,
-          variables,
-        );
-        chunk.forEach((key, i) => out.set(key, data[`k${i}`] ?? null));
-      } catch (e) {
-        onError(e as Error);
-      }
-    }),
-  );
-  return out;
-}
-
 const isOn = (f: RawField | undefined) => f?.value === "1";
 
-async function readFacts(api: Api, ids: string[], language: string, now: Date, fail: (what: string, e: Error) => void) {
+/** Parents of an item, nearest first, from the site collection's children down. */
+const parentPaths = (path: string) => {
+  const parts = path.split("/");
+  return Array.from({ length: Math.max(0, parts.length - 4) }, (_, i) => parts.slice(0, i + 4).join("/")).reverse();
+};
+
+export async function readFacts(reads: Reads, ids: string[], language: string, now: Date, fail: (what: string, e: Error) => void) {
   // `fields` is null when the item has no version in the language (confirmed in Content Hub Asset Usage).
-  const raw = await authoringItems(
-    api,
-    ids,
-    language,
-    `fields(ownFields: false, excludeStandardFields: true) { pageInfo { hasNextPage } } ${aliases(FACT_FIELDS)}`,
-    (e) => fail("Publishing settings", e),
-  );
-  const found = [...raw.values()].filter((i): i is RawItem => Boolean(i));
+  const body = `fields(ownFields: false, excludeStandardFields: true) { pageInfo { hasNextPage } } ${aliases(FACT_FIELDS)}`;
+  const raw = (await reads.authoring(language, body).many(ids, (e) => fail("Publishing settings", e))) as Map<string, FactItem | null>;
+  const found = [...raw.values()].filter((i): i is FactItem => Boolean(i));
 
   // Restrictions on a parent also stop its children. Parents below /sitecore/content only.
-  const parentPaths = (path: string) => {
-    const parts = path.split("/");
-    return Array.from({ length: Math.max(0, parts.length - 4) }, (_, i) => parts.slice(0, i + 4).join("/")).reverse();
-  };
   const stateIds = found.map((i) => i.state?.value).filter(isGuid).map(normalizeId);
-  const [states, parents] = await Promise.all([
-    authoringItems(api, stateIds, "en", 'final: field(name: "Final") { value }', (e) => fail("Workflow state", e)),
-    authoringItems(api, found.flatMap((i) => parentPaths(i.path)), language, aliases(ANCESTOR_FIELDS), (e) =>
-      fail("Parent publishing settings", e),
-    ),
-  ]);
+  const [states, parents] = (await Promise.all([
+    reads.authoring("en", 'final: field(name: "Final") { value }').many(stateIds, (e) => fail("Workflow state", e)),
+    reads
+      .authoring(language, aliases(ANCESTOR_FIELDS))
+      .many(found.flatMap((i) => parentPaths(i.path)), (e) => fail("Parent publishing settings", e)),
+  ])) as [Map<string, (FactItem & { final?: RawField }) | null>, Map<string, FactItem | null>];
 
   const facts = new Map<string, AuthoringFacts | null>();
   for (const [id, item] of raw) {
@@ -182,43 +145,41 @@ async function readFacts(api: Api, ids: string[], language: string, now: Date, f
   return facts;
 }
 
-interface EdgeItem {
-  id: string;
-  fields?: EdgeField[] | null;
-  updated?: { value: string | null } | null;
-}
-/** Richest first. A simpler shape is used only when the endpoint rejects the query itself. */
-const EDGE_SHAPES = [
-  'id fields(ownFields: false) { name value } updated: field(name: "__Updated") { value }',
-  'id updated: field(name: "__Updated") { value }',
-  "id",
-];
+/** The copies of an item in a layout. */
+const copiesOf = (model: LayoutModel, id: string) =>
+  [...(model.copies.get(id) ?? [])].sort().join("\n");
 
-async function edgeItems(query: Query, ids: string[], language: string, onError: (e: Error) => void) {
-  const out = new Map<string, EdgeItem | null>();
-  const read = async (chunk: string[], shape: number): Promise<void> => {
-    const variables: Record<string, unknown> = { lang: language };
-    chunk.forEach((id, i) => (variables[`p${i}`] = id));
-    const defs = chunk.map((_, i) => `$p${i}: String!`).join(", ");
-    const parts = chunk.map((_, i) => `i${i}: item(path: $p${i}, language: $lang) { ${EDGE_SHAPES[shape]} }`);
-    try {
-      const data = await query<Record<string, EdgeItem | null>>(
-        `query Items($lang: String!, ${defs}) { ${parts.join(" ")} }`,
-        variables,
-      );
-      chunk.forEach((id, i) => out.set(id, data[`i${i}`] ?? null));
-    } catch (e) {
-      if (e instanceof GraphQLError && /complex/i.test(e.message) && chunk.length > 1) {
-        // Too complex: the same data for fewer items.
-        const half = Math.ceil(chunk.length / 2);
-        await Promise.all([read(chunk.slice(0, half), shape), read(chunk.slice(half), shape)]);
-      } else if (e instanceof GraphQLError && shape + 1 < EDGE_SHAPES.length) await read(chunk, shape + 1);
-      else onError(e as Error);
-    }
+/**
+ * An item picked in a field (Droplink, Multilist and so on) is copied into the
+ * layout, and that copy is what visitors get: it is there even when the item
+ * itself was never published. So the copy decides, not the item.
+ */
+function decideByCopy(verdict: Verdict, id: string, latest: LayoutModel | null, live: LayoutModel | null, language: string): Verdict {
+  if (!latest || !live?.copies.has(id) || !["not-published", "changed", "live"].includes(verdict.status)) return verdict;
+  // The component changed from plain fields to a query, or back: the two can't be compared.
+  if (latest.items.has(id) && latest.queried.has(id) !== live.queried.has(id)) return verdict;
+  if (!latest.copies.has(id)) {
+    return {
+      status: "changed",
+      reason: "Visitors still see this item, but it is no longer picked in your latest version.",
+      next: `Publish the content it was picked in, in ${language}.`,
+    };
+  }
+  // Edge reads a queried item on request: its own status and differences say more than its copy.
+  if (live.queried.has(id) && verdict.status !== "live") return verdict;
+  if (copiesOf(latest, id) === copiesOf(live, id)) {
+    return { status: "live", reason: "The live page delivers the latest version of this item.", next: "" };
+  }
+  return {
+    status: "changed",
+    reason: "The live page delivers an older version of this item.",
+    next: live.queried.has(id)
+      ? `Publish this item in ${language}.`
+      : `Publish this item and the content it is picked in, in ${language}.`,
   };
-  await Promise.all(chunks(ids).map((chunk) => read(chunk, 0)));
-  return out;
 }
+
+const MEDIA_ID = /mediaid="(\{?[0-9a-f-]{32,36}\}?)"/gi;
 
 /** The page's layout, or null when the endpoint has no such page. */
 async function findLayout(query: Query, siteName: string, routePath: string, language: string, pageId: string) {
@@ -292,14 +253,21 @@ async function confirmDifferences(
   );
 }
 
-export async function checkPage(api: Api, page: PageRef, language: string, now = new Date()): Promise<PageResult> {
+/** `reads`: shared by the pages of one run, so they share requests. */
+export async function checkPage(
+  api: Api,
+  page: PageRef,
+  language: string,
+  now = new Date(),
+  reads: Reads = createReads(api),
+): Promise<PageResult> {
   const notes = new Set<string>();
   const fail = (what: string, e: Error) => notes.add(`${what} could not be read: ${e.message}`);
   const pageId = normalizeId(page.id);
   const homeId = normalizeId(page.homeId);
 
   let readError: Error | undefined;
-  const summary = await authoringItems(api, [pageId, homeId], language, "", (e) => (readError = e));
+  const summary = await reads.authoring(language, "").many([pageId, homeId], (e) => (readError = e));
   if (readError) throw readError;
   const self = summary.get(pageId);
   if (!self) throw new Error("This page was not found in authoring. Check that you have access to it.");
@@ -356,7 +324,7 @@ export async function checkPage(api: Api, page: PageRef, language: string, now =
     });
   }
   if (paths.size > 0) {
-    const resolved = await authoringItems(api, [...paths.keys()], language, "", (e) => fail("Datasource paths", e));
+    const resolved = await reads.authoring(language, "").many([...paths.keys()], (e) => fail("Datasource paths", e));
     for (const [path, components] of paths) {
       const item = resolved.get(path);
       if (item) {
@@ -365,6 +333,9 @@ export async function checkPage(api: Api, page: PageRef, language: string, now =
       } else notes.add(`The datasource ${path} was not found in authoring.`);
     }
   }
+  for (const place of new Set([latest, live].flatMap((m) => [...(m?.unidentified ?? [])]))) {
+    notes.add(`Items in "${place}" could not be checked, because the component's GraphQL query doesn't return their IDs.`);
+  }
   let ids = [...used.keys()];
   if (ids.length > MAX_ITEMS) {
     notes.add(`The page uses ${ids.length} items; the first ${MAX_ITEMS} were checked.`);
@@ -372,9 +343,9 @@ export async function checkPage(api: Api, page: PageRef, language: string, now =
   }
 
   const [facts, previewItems, liveItems] = await Promise.all([
-    readFacts(api, ids, language, now, fail),
-    edgeItems(api.preview, ids, language, (e) => fail("Latest item content", e)),
-    edgeItems(api.live, ids, language, (e) => fail("Live item content", e)),
+    readFacts(reads, ids, language, now, fail),
+    reads.edge("preview", language).many(ids, (e) => fail("Latest item content", e)),
+    reads.edge("live", language).many(ids, (e) => fail("Live item content", e)),
   ]);
 
   const diffs = new Map<string, FieldDifference[]>();
@@ -385,14 +356,58 @@ export async function checkPage(api: Api, page: PageRef, language: string, now =
   }
   await confirmDifferences(api, diffs, language, fail);
 
-  const items = ids.map((id): ItemResult => {
+  // Images are items of their own: content can be live while its image is not.
+  const media = new Map<string, Use[]>();
+  for (const id of ids) {
+    for (const { name, value } of previewItems.get(id)?.fields ?? []) {
+      if (name.startsWith("__")) continue;
+      for (const [, mediaId] of (value ?? "").matchAll(MEDIA_ID)) {
+        const key = normalizeId(mediaId as string);
+        const places = (uses.get(id) ?? []).map((u) => ({ ...u, isDatasource: false, field: u.field ? `${u.field}/${name}` : name }));
+        const page: Use = { component: "Page", dataSource: "", isDatasource: false, field: name };
+        media.set(key, [...(media.get(key) ?? []), ...(id === pageId ? [page] : places)]);
+      }
+    }
+  }
+  const [liveMedia, mediaFacts] = await Promise.all([
+    reads.onLive(language).many([...media.keys()], (e) => fail("Live images", e)),
+    reads.authoring(language, "").many([...media.keys()], (e) => fail("Images", e)),
+  ]);
+  const mediaItems = [...media].map(([id, mediaUses]): ItemResult => {
+    const isLive = liveMedia.get(id);
+    const item = mediaFacts.get(id);
+    const verdict: Verdict =
+      isLive === undefined || (isLive === null && !item)
+        ? { status: "unknown", reason: "This image could not be checked.", next: "Run the check again." }
+        : isLive
+          ? { status: "live", reason: "The image is on the live site.", next: "" }
+          : { status: "not-published", reason: "Visitors can't see this image: it is not on the live site yet.", next: `Publish this item in ${language}.` };
+    return {
+      ...verdict,
+      id,
+      name: item?.name ?? id,
+      path: item?.path ?? "",
+      isPage: false,
+      components: [...new Set(mediaUses.map((u) => u.component))],
+      uses: mediaUses.filter((u, i) => mediaUses.findIndex((x) => JSON.stringify(x) === JSON.stringify(u)) === i),
+      onLive: isLive === undefined ? undefined : isLive !== null,
+      differences: [],
+      formattingOnly: false,
+    };
+  });
+
+  const contentItems = ids.map((id): ItemResult => {
     const f = facts.get(id);
     const l = liveItems.get(id);
     const state: EdgeState = l === undefined ? undefined : { exists: l !== null, updated: l?.updated?.value ?? undefined };
     const differences = diffs.get(id);
     const formattingOnly = Boolean(differences?.length) && (differences ?? []).every((d) => sameWords(d.live, d.latest));
-    const verdict = decide({ facts: f, live: state, differences, language, now });
-    if (formattingOnly && verdict.status === "changed") {
+    const own = decide({ facts: f, live: state, differences, language, now });
+    const places = uses.get(id) ?? [];
+    const picked = id !== pageId && places.length > 0 && places.every((u) => !u.isDatasource);
+    const verdict = picked ? decideByCopy(own, id, latest, live, language) : own;
+    const copied = picked && Boolean(live?.copies.has(id));
+    if (verdict === own && formattingOnly && verdict.status === "changed") {
       verdict.reason = "The words are the same on the live site, but a formatting or link change is not live yet.";
     }
     return {
@@ -403,10 +418,40 @@ export async function checkPage(api: Api, page: PageRef, language: string, now =
       isPage: id === pageId,
       components: [...(used.get(id) ?? [])],
       uses: uses.get(id) ?? [],
-      differences: differences ?? [],
-      formattingOnly,
+      onLive: copied ? true : l === undefined ? undefined : l !== null,
+      draftState: f?.workflow && !f.workflow.final ? f.workflow.state : undefined,
+      // The item's own fields say nothing about the copy that visitors get.
+      differences: verdict === own ? (differences ?? []) : [],
+      formattingOnly: verdict === own && formattingOnly,
     };
   });
+  const items = [...contentItems, ...mediaItems];
+
+  // Last line of defence: what live delivers must be explained. A component that differs while every
+  // item it uses looks up to date means that something was not recognised.
+  for (const [uid, a] of latest?.components ?? []) {
+    const b = live?.components.get(uid);
+    if (!b || a.content === b.content) continue;
+    const sources = new Set([a.dataSource, b.dataSource]);
+    const explained = items.some(
+      (i) =>
+        i.status !== "live" &&
+        i.status !== "no-version" &&
+        i.uses.some((u) => u.component === a.name && sources.has(u.dataSource)),
+    );
+    const moved = a.name !== b.name || a.dataSource !== b.dataSource;
+    if (explained || moved) continue;
+    notes.add(
+      `The live page delivers different content for the ${readableName(a.name)} component, and no item explains it. Its rendering may not be published, or a page or datasource may need a republish.`,
+    );
+  }
+  // Images inside rich text are not items in a field, so they can't be checked one by one.
+  const withImages = ids.filter((id) =>
+    previewItems.get(id)?.fields?.some((x) => !x.name.startsWith("__") && /<img\b/i.test(x.value ?? "")),
+  );
+  for (const id of withImages) {
+    notes.add(`Images inside rich text of "${facts.get(id)?.name ?? id}" are not checked.`);
+  }
 
   // Component changes need both layouts; an unreadable one proves nothing.
   const components = latest && live ? compareComponents(latest, live) : NO_CHANGES;
@@ -444,7 +489,7 @@ export async function checkPage(api: Api, page: PageRef, language: string, now =
   if (status === "live" && (notes.size > 0 || !latest || !live)) status = "unknown";
 
   return {
-    page: { ...page, id: pageId, path: self.path },
+    page: { ...page, id: pageId, path: self.path, sitePath: home?.path.split("/").slice(0, -1).join("/") },
     language,
     checkedAt: now.toISOString(),
     status,

@@ -2,15 +2,21 @@
 
 import type { PagesContext } from "@sitecore-marketplace-sdk/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { mdiRefresh } from "@mdi/js";
 import { AccessNotice } from "@/components/access-notice";
+import { Logo } from "@/components/logo";
 import { PageResultView } from "@/components/page-result";
 import { AppShell } from "@/components/providers/app-shell";
 import { useContextIds, useMarketplaceClient } from "@/components/providers/marketplace";
 import { StatusBadge } from "@/components/status-badge";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyStates } from "@/components/ui/empty-states";
 import { Skeleton } from "@/components/ui/skeleton";
 import { createApi } from "@/lib/api";
+import { Icon } from "@/lib/icon";
 import { type PageRef, type PageResult, checkPage } from "@/lib/check-page";
 import { pageStatus } from "@/lib/summary";
 import { cn } from "@/lib/utils";
@@ -107,7 +113,7 @@ function Panel() {
   }, [api, check, homeId, language, pageId, siteName]);
 
   if (!api) return <AccessNotice />;
-  if (!pageId || !language) return <p className="text-sm text-subtle-text">Open a page in Page Builder.</p>;
+  if (!pageId || !language) return <EmptyStates showImage={false} className="py-10" title="No page open" description="Open a page in Page Builder to check it." actions={<></>} />;
   if (!siteName || !homeId) {
     return (
       <Alert variant="warning">
@@ -123,18 +129,20 @@ function Panel() {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-xs text-subtle-text">Is this page live?</p>
-          <h1 className="truncate text-lg font-semibold">{pageName}</h1>
+          <h2 className="text-xl font-semibold break-words">{pageName}</h2>
         </div>
-        <Button size="sm" variant="outline" onClick={() => void check([shown])} disabled={Boolean(busy)}>
+        <Button size="sm" variant="outline" colorScheme="primary" onClick={() => void check([shown])} disabled={Boolean(busy)}>
+          <Icon path={mdiRefresh} aria-hidden />
           {busy ? `Checking ${busy}…` : "Check again"}
         </Button>
       </div>
 
       {languages.length > 1 && (
-        <section aria-label="Languages" className="rounded-xl border border-border-color bg-body-bg p-3 shadow-xs">
+        <section aria-label="Languages">
+        <Card style="outline" padding="sm" className="gap-2 rounded-xl hover:shadow-none">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">Languages</h2>
             <Button size="xs" variant="ghost" onClick={() => void check(languages)} disabled={Boolean(busy)}>
@@ -150,7 +158,7 @@ function Panel() {
                     type="button"
                     aria-pressed={lang === shown}
                     className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-sm hover:bg-subtle-bg",
+                      "flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-subtle-bg focus-visible:outline-2 focus-visible:outline-primary",
                       lang === shown && "bg-primary-bg font-semibold",
                     )}
                     onClick={() => {
@@ -175,6 +183,7 @@ function Panel() {
               );
             })}
           </ul>
+        </Card>
         </section>
       )}
 
@@ -203,7 +212,12 @@ function Panel() {
 
 export default function PanelPage() {
   return (
-    <main className="min-h-screen bg-subtle-bg p-3">
+    <main className="lc-canvas min-h-screen p-3">
+      <div className="mb-3 flex items-center gap-2">
+        <Logo className="size-7" />
+        <h1 className="flex-1 text-md font-semibold">LiveCheck</h1>
+        <ThemeToggle />
+      </div>
       <AppShell>
         <Panel />
       </AppShell>

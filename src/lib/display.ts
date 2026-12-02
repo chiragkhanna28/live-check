@@ -120,3 +120,8 @@ export function languageName(name: string): string {
   const [first, second, ...rest] = name.split(" : ");
   return first && first === second && rest.length === 0 ? first : name;
 }
+
+/** "ContentBlock" → "Content Block". */
+export function readableName(name: string): string {
+  return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ");
+}

@@ -1,16 +1,19 @@
 import type { Metadata } from "next";
+import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "LiveCheck",
+  title: { default: "LiveCheck for SitecoreAI", template: "%s | LiveCheck" },
   description: "Shows which items on a SitecoreAI page are published to Experience Edge, and why others are not.",
-  robots: { index: false, follow: false },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      {/* Browser extensions (e.g. Grammarly) add attributes to <body>; ignore those differences only. */}
+    // The theme script and browser extensions (e.g. Grammarly) change attributes; ignore those differences only.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="bg-body-bg text-body-text antialiased" suppressHydrationWarning>
         {children}
       </body>

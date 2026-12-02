@@ -33,12 +33,12 @@ export const STATUS_STYLE: Record<
 };
 
 /** Icon and words, so the status never depends on color alone. */
-export function StatusBadge({ status }: { status: Status }) {
+export function StatusBadge({ status, label = STATUS_LABEL[status] }: { status: Status; label?: string }) {
   const { icon, scheme } = STATUS_STYLE[status];
   return (
     <Badge colorScheme={scheme} className="h-6 shrink-0 gap-1 rounded-full px-2.5 text-xs font-semibold">
       <Icon path={icon} className="size-3.5" aria-hidden />
-      {STATUS_LABEL[status]}
+      {label}
     </Badge>
   );
 }

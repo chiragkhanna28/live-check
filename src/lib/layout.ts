@@ -3,6 +3,8 @@
  * (`layout(...) { item { rendered } }`). The layout only tells which items
  * matter; whether each one is published is checked item by item.
  */
+import { normalizeValue } from "./compare.ts";
+
 export interface LayoutComponent {
   uid: string;
   name: string;
@@ -13,6 +15,8 @@ export interface LayoutComponent {
   dataSource: string;
   /** Rendering parameters: variant (FieldNames), styles and so on. */
   params: Record<string, string>;
+  /** Everything the component gets, without the differences between the endpoints. */
+  content?: string;
 }
 /** One place where an item is used. */
 export interface Use {
@@ -35,6 +39,12 @@ export interface LayoutModel {
   paths: Map<string, Set<string>>;
   /** Item ID or datasource path, as in `items` and `paths` → where it is used, in page order. */
   uses: Map<string, Use[]>;
+  /** Item ID → the copies of its fields inside the layout. This is what the website gets. */
+  copies: Map<string, Set<string>>;
+  /** Items that a component's GraphQL query reads. Edge reads them when the page is requested. */
+  queried: Set<string>;
+  /** "Component › field" of queried items whose ID the query doesn't return, so they can't be checked. */
+  unidentified: Set<string>;
 }
 
 const GUID = /^\{?[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}\}?$/i;
@@ -58,16 +68,33 @@ export function routePathFor(pagePath: string, homePath: string): string | undef
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+/** Parts of a query result that are not content items. */
+const NOT_CONTENT = new Set(["template", "language", "pageInfo"]);
+/** What a query calls the component's own datasource and the page. */
+const OWN = new Set(["datasource", "contextItem"]);
 const MAX_DEPTH = 40;
 /** Keys the layout adds around a field's value (default and GraphQL contents); not author fields. */
 const WRAPPERS = new Set(
   "fields value jsonValue targetItem targetItems data datasource contextItem item items results children".split(" "),
 );
 
+/** A value as text to compare: same keys order, no empty parts, and without what only the endpoint adds. */
+export function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (isObj(value)) {
+    const parts = Object.entries(value)
+      .filter(([, v]) => v !== null && v !== undefined && v !== "")
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([k, v]) => `${k}:${canonical(v)}`);
+    return `{${parts.join(",")}}`;
+  }
+  return JSON.stringify(typeof value === "string" ? normalizeValue(value) : value);
+}
+
 export function readLayout(rendered: unknown): LayoutModel {
   const root = isObj(rendered) && isObj(rendered.sitecore) ? rendered.sitecore : rendered;
   const route = isObj(root) && isObj(root.route) ? root.route : undefined;
-  const model: LayoutModel = { items: new Map(), components: new Map(), paths: new Map(), uses: new Map() };
+  const model: LayoutModel = { items: new Map(), components: new Map(), paths: new Map(), uses: new Map(), copies: new Map(), queried: new Set(), unidentified: new Set() };
 
   const track = (map: Map<string, Set<string>>, key: string, component: string) =>
     map.set(key, (map.get(key) ?? new Set<string>()).add(component));
@@ -92,10 +119,43 @@ export function readLayout(rendered: unknown): LayoutModel {
     // An expanded item carries its own fields; a link value ({ href, id }) does not.
     if (isGuid(id) && (isObj(node.fields) || node.itemId !== undefined)) {
       track(model.items, normalizeId(id), component);
+      if (isObj(node.fields)) track(model.copies, normalizeId(id), canonical(node.fields));
       addUse(normalizeId(id), { component, dataSource, isDatasource: false, field: trail.join("/") });
     }
     for (const [key, value] of Object.entries(node)) {
       fields(value, component, dataSource, WRAPPERS.has(key) ? trail : [...trail, key], depth + 1);
+    }
+  };
+
+  /**
+   * The result of a component's GraphQL query. Queries can rename everything, so
+   * items are recognised by their shape: an ID, or fields with a value.
+   */
+  const queryResult = (node: unknown, component: string, dataSource: string, trail: string[], key: string, depth: number): void => {
+    if (depth > MAX_DEPTH || NOT_CONTENT.has(key)) return;
+    if (Array.isArray(node)) {
+      for (const n of node) queryResult(n, component, dataSource, trail, key, depth + 1);
+      return;
+    }
+    if (!isObj(node)) return;
+    // Field values, which can hold expanded items.
+    if (key === "jsonValue") return fields(node, component, dataSource, trail, depth);
+    const own = OWN.has(key) && trail.length === 0;
+    const isField = "jsonValue" in node || "value" in node;
+    const hasFields = !isField && Object.values(node).some((v) => isObj(v) && ("jsonValue" in v || "value" in v));
+    const isLink = "href" in node || "src" in node || "linktype" in node;
+    if (!own && !isLink && isGuid(node.id)) {
+      const id = normalizeId(node.id);
+      track(model.items, id, component);
+      track(model.copies, id, canonical(node));
+      model.queried.add(id);
+      addUse(id, { component, dataSource, isDatasource: false, field: trail.join("/") });
+    } else if (!own && hasFields && depth > 0) {
+      model.unidentified.add([component, ...trail].join(" › "));
+    }
+    for (const [name, value] of Object.entries(node)) {
+      const next = WRAPPERS.has(name) || name === "data" ? trail : [...trail, name];
+      queryResult(value, component, dataSource, next, name, depth + 1);
     }
   };
 
@@ -122,6 +182,7 @@ export function readLayout(rendered: unknown): LayoutModel {
             placeholderKey: placeholder,
             dataSource: GUID.test(ds) ? normalizeId(ds) : ds,
             params,
+            content: canonical(c.fields),
           });
         }
         const source = GUID.test(ds) ? normalizeId(ds) : ds;
@@ -129,7 +190,10 @@ export function readLayout(rendered: unknown): LayoutModel {
         if (GUID.test(ds)) track(model.items, source, name);
         else if (isPath) track(model.paths, ds, name);
         if (GUID.test(ds) || isPath) addUse(source, { component: name, dataSource: source, isDatasource: true, field: "" });
-        fields(c.fields, name, source, [], depth + 1);
+        // Contents of a GraphQL query have one key, "data"; other contents have the datasource's field names.
+        if (isObj(c.fields) && isObj(c.fields.data) && Object.keys(c.fields).length === 1) {
+          queryResult(c.fields.data, name, source, [], "data", 0);
+        } else fields(c.fields, name, source, [], depth + 1);
         placeholders(c.placeholders, depth + 1);
       }
     }

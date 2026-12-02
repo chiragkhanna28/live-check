@@ -134,14 +134,14 @@ export function decide(input: {
     if (!facts.updated || !live.updated) return unknown("The item is on Experience Edge, but its content could not be compared.");
     if (facts.updated === live.updated) return { status: "live", reason: "Live has the same update time as authoring.", next: "" };
     if (pending) return { status: "waiting", reason: `${pending} An earlier update is live.`, next: nextForPending };
-    return { status: "changed", reason: "Live has a different update time from authoring.", next: `Publish this item in ${language}.` };
+    return { status: "changed", reason: "The live version was not saved at the same time as your latest version.", next: `Publish this item in ${language}.` };
   }
   if (differences.length === 0) return { status: "live", reason: "Live matches the latest content.", next: "" };
   if (pending) return { status: "waiting", reason: `${pending} Visitors still see the old version.`, next: nextForPending };
   return {
     status: "changed",
     reason: differences.length === 1 ? "Visitors still see the old version of 1 field." : `Visitors still see the old version of ${differences.length} fields.`,
-    next: `Publish this item in ${language}. If you just published, wait 90 seconds and check again.`,
+    next: `Publish this item in ${language}.`,
   };
 }
 

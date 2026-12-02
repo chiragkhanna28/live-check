@@ -1,7 +1,8 @@
 "use client";
 
-import { mdiArrowRightThin, mdiContentCopy, mdiEyeOutline, mdiMinus, mdiPencilOutline, mdiPlus, mdiPuzzleOutline, mdiSwapVertical } from "@mdi/js";
+import { mdiCheckCircle, mdiContentCopy, mdiEyeOutline, mdiMinus, mdiPencilOutline, mdiPlus, mdiPuzzleOutline, mdiSwapVertical } from "@mdi/js";
 import { type ReactNode, useState } from "react";
+import { NextStep } from "@/components/next-step";
 import { STATUS_STYLE, StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import { countChanges } from "@/lib/components";
 import { type Segment, compareText } from "@/lib/display";
 import { type Bunch, type ContentGroup, contentGroups, groupKey, sourceLabel } from "@/lib/groups";
 import { Icon } from "@/lib/icon";
+import { locationText } from "@/lib/page-state";
 import { findings, textReport } from "@/lib/report";
 import { cn } from "@/lib/utils";
 import { type Summary, plural, readableName, summarize } from "@/lib/summary";
@@ -23,10 +25,12 @@ const SHOWN_DIFFERENCES = 2;
 function SummaryBanner({ summary }: { summary: Summary }) {
   const style = STATUS_STYLE[summary.status];
   return (
-    <div className={cn("flex items-start gap-3 rounded-xl p-4", style.tint)} role="status">
-      <Icon path={style.icon} className={cn("mt-0.5 size-7 shrink-0", style.text)} aria-hidden />
+    <div className={cn("flex items-start gap-4 rounded-2xl border border-border-color p-5", style.tint)} role="status">
+      <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-body-bg shadow-sm">
+        <Icon path={style.icon} className={cn("size-6", style.text)} aria-hidden />
+      </span>
       <div className="min-w-0">
-        <p className={cn("text-lg font-semibold", style.text)}>{summary.headline}</p>
+        <p className={cn("text-xl font-semibold tracking-tight", style.text)}>{summary.headline}</p>
         <ul className="mt-1 flex flex-col gap-1">
           {summary.lines.map((line) => (
             <li key={line.label} className="flex items-start gap-1.5 text-sm">
@@ -114,31 +118,33 @@ function Difference({ d, label = "Field" }: { d: FieldDifference; label?: string
   );
 }
 
-function NextStep({ children }: { children: ReactNode }) {
-  return (
-    <p className="flex items-center gap-2 rounded-lg bg-primary-bg px-3 py-2.5 text-sm text-primary-fg">
-      <Icon path={mdiArrowRightThin} className="size-5 shrink-0" aria-hidden />
-      <span>
-        <span className="font-semibold">Next step:</span> {children}
-      </span>
-    </p>
-  );
-}
-
-function Card({ status, title, subtitle, children }: { status: Status; title: string; subtitle: string; children: ReactNode }) {
+function Card({
+  status,
+  label,
+  title,
+  subtitle,
+  children,
+}: {
+  status: Status;
+  /** Instead of the status's own words. */
+  label?: string;
+  title: string;
+  subtitle: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <article
       className={cn(
-        "flex flex-col gap-3 rounded-lg border border-l-4 border-border-color bg-body-bg p-4 shadow-xs",
+        "flex flex-col gap-4 rounded-xl border border-l-4 border-border-color bg-body-bg p-5 shadow-sm transition-shadow hover:shadow-md",
         STATUS_STYLE[status].edge,
       )}
     >
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h4 className="text-md font-semibold break-words">{title}</h4>
-          {subtitle && <p className="text-xs text-subtle-text">{subtitle}</p>}
+          <h4 className="text-lg font-semibold break-words">{title}</h4>
+          {subtitle && <p className="text-xs break-words text-subtle-text">{subtitle}</p>}
         </div>
-        <StatusBadge status={status} />
+        <StatusBadge status={status} label={label} />
       </header>
       {children}
     </article>
@@ -149,32 +155,42 @@ function Card({ status, title, subtitle, children }: { status: Status; title: st
 function ComponentChangesList({ result }: { result: PageResult }) {
   const { added, removed, changed, reordered } = result.components;
   const simple = [
-    ...added.map((c) => ({ key: c.uid, icon: mdiPlus, title: readableName(c.name), text: "added in Sitecore, visitors don't see it yet" })),
-    ...removed.map((c) => ({ key: c.uid, icon: mdiMinus, title: readableName(c.name), text: "removed in Sitecore, visitors still see it" })),
-    ...reordered.map((p) => ({ key: `order-${p}`, icon: mdiSwapVertical, title: "Order", text: "components are in a different order on live" })),
+    ...added.map((c) => ({ key: c.uid, icon: mdiPlus, title: readableName(c.name), what: "New on this page", text: "Visitors don't see this component yet." })),
+    ...removed.map((c) => ({ key: c.uid, icon: mdiMinus, title: readableName(c.name), what: "Removed from this page", text: "Visitors still see this component." })),
+    ...reordered.map((p) => ({ key: `order-${p}`, icon: mdiSwapVertical, title: "Component order", what: "Changed", text: "Visitors see the components in a different order." })),
   ];
   return (
-    <div className="flex flex-col gap-3">
-      {changed.map(({ component, differences }) => (
-        <div key={component.uid} className="flex flex-col gap-2">
-          <p className="flex flex-wrap items-center gap-1.5 text-sm">
-            <Icon path={mdiPuzzleOutline} className="size-4 shrink-0 text-subtle-text" aria-hidden />
-            <span className="font-semibold">{readableName(component.name)}</span> component
-          </p>
-          {differences.map((d) => (
-            <Difference key={d.field} d={d} label="Setting" />
-          ))}
-        </div>
-      ))}
-      {simple.map((s) => (
-        <p key={s.key} className="flex items-center gap-1.5 text-sm">
-          <Icon path={s.icon} className="size-4 shrink-0 text-subtle-text" aria-hidden />
-          <span>
-            <span className="font-semibold">{s.title}</span>: {s.text}
-          </span>
-        </p>
-      ))}
+    <div>
+      <p className="mb-2 text-sm font-semibold">{plural(changed.length + simple.length, "component change")} on this page</p>
+      {/* One box per component, so a change is never read as part of the one above it. */}
+      <ul className="flex flex-col gap-2">
+        {changed.map(({ component, differences }) => (
+          <ChangeBox key={component.uid} icon={mdiPuzzleOutline} title={readableName(component.name)} what="Settings changed">
+            {differences.map((d) => (
+              <Difference key={d.field} d={d} label="Setting" />
+            ))}
+          </ChangeBox>
+        ))}
+        {simple.map((x) => (
+          <ChangeBox key={x.key} icon={x.icon} title={x.title} what={x.what}>
+            <p className="text-sm">{x.text}</p>
+          </ChangeBox>
+        ))}
+      </ul>
     </div>
+  );
+}
+
+function ChangeBox({ icon, title, what, children }: { icon: string; title: string; what: string; children: ReactNode }) {
+  return (
+    <li className="overflow-hidden rounded-lg border border-border-color">
+      <p className="flex flex-wrap items-center gap-2 border-b border-border-color bg-subtle-bg px-3 py-2 text-sm">
+        <Icon path={icon} className="size-4 shrink-0 text-subtle-text" aria-hidden />
+        <span className="font-semibold">{title}</span>
+        <span className="text-xs text-subtle-text">{what}</span>
+      </p>
+      <div className="flex flex-col gap-3 p-3">{children}</div>
+    </li>
   );
 }
 
@@ -202,34 +218,32 @@ function Differences({ item }: { item: ItemResult }) {
   );
 }
 
-function TechnicalDetails({ items }: { items: ItemResult[] }) {
-  return (
-    <details>
-      <summary className="cursor-pointer text-xs text-subtle-text">Technical details</summary>
-      {items.map((i) => (
-        <div key={i.id} className="mt-1 text-xs break-all text-subtle-text">
-          <p>{i.path || i.name}</p>
-          <p>ID: {i.id}</p>
-        </div>
-      ))}
-    </details>
-  );
-}
-
 function PageFinding({ item, children }: { item: ItemResult; children?: ReactNode }) {
   return (
     <Card status={item.status} title={item.name} subtitle="">
       <p className="text-sm">{item.reason}</p>
       <Differences item={item} />
       {children}
-      {item.next && <NextStep>{item.next}</NextStep>}
-      <TechnicalDetails items={[item]} />
+      {/* The page's own path doesn't help when a design has to be published. */}
+      {item.next && (
+        <NextStep
+          text={item.next}
+          rows={item.next.startsWith("Publish the partial or page design") ? [] : [{ source: "Page", items: [item] }]}
+          showNames={false}
+        />
+      )}
     </Card>
   );
 }
 
 /** Items with one shared problem: the field each comes from, then one explanation and one next step. */
-function BunchView({ bunch, group, sharedPages }: { bunch: Bunch; group: ContentGroup; sharedPages: (id: string) => number }) {
+interface GroupProps {
+  group: ContentGroup;
+  sitePath: string | undefined;
+  sharedPages: (id: string) => number;
+}
+
+function BunchView({ bunch, group, sharedPages }: Omit<GroupProps, "sitePath"> & { bunch: Bunch }) {
   const note = (item: ItemResult) => {
     const pages = sharedPages(item.id) - 1;
     const elsewhere = [...new Set(item.uses.filter((u) => groupKey(u) !== group.key).map((u) => readableName(u.component)))];
@@ -239,39 +253,47 @@ function BunchView({ bunch, group, sharedPages }: { bunch: Bunch; group: Content
   };
   return (
     <div className="flex flex-col gap-3">
-      <dl className="overflow-hidden rounded-lg border border-border-color">
-        {bunch.rows.map((row) => (
-          <div key={row.source} className="flex flex-wrap gap-x-4 gap-y-1 border-b border-border-color px-3 py-2 text-sm last:border-b-0">
-            <dt className="w-36 shrink-0 text-subtle-text">{row.source}</dt>
-            <dd className="flex min-w-32 flex-1 flex-col gap-1">
-              {row.items.map((item) => (
-                <span key={item.id} className="break-words">
-                  <span className="font-semibold">{item.name}</span>
-                  {note(item) && <span className="text-xs text-subtle-text"> · {note(item)}</span>}
-                </span>
-              ))}
-            </dd>
-          </div>
-        ))}
-      </dl>
       <p className="text-sm">{bunch.reason}</p>
       {bunch.items.map((item) => (
         <Differences key={item.id} item={item} />
       ))}
-      {bunch.next && <NextStep>{bunch.next}</NextStep>}
+      <NextStep
+        text={bunch.next}
+        rows={bunch.rows}
+        note={(item) => note(item) && <span className="text-xs text-subtle-text"> · {note(item)}</span>}
+      />
     </div>
   );
 }
 
 /** Everything that needs attention in one component. */
-function GroupCard({ group, sharedPages }: { group: ContentGroup; sharedPages: (id: string) => number }) {
-  // The main content is a row of its own when it needs attention too.
-  const listed = group.bunches.some((x) => x.rows.some((row) => row.items.some((i) => i.uses[0]?.isDatasource)));
+function GroupCard({ group, sitePath, sharedPages }: GroupProps) {
+  const { datasource, datasourceLive } = group;
+  // "Not live yet" would read as if the whole component were missing.
+  const partly = datasourceLive && group.status === "not-published";
+  // The card already says it when everything has the same status.
+  const mixed = new Set(group.bunches.map((b) => b.status)).size > 1;
   return (
-    <Card status={group.status} title={group.title} subtitle={group.content && !listed ? `Shows: ${group.content}` : ""}>
+    <Card
+      status={partly ? "changed" : group.status}
+      label={partly ? "Partly live" : undefined}
+      title={group.title}
+      subtitle={
+        datasource && (
+          <>
+            Datasource: <span className="text-body-text">{locationText(datasource.path, sitePath) || datasource.name}</span>
+            {datasourceLive && (
+              <span className="ml-2 inline-flex items-center gap-1 font-semibold text-success-fg">
+                <Icon path={mdiCheckCircle} className="size-3.5" aria-hidden />
+                Live
+              </span>
+            )}
+          </>
+        )
+      }>
       {group.bunches.map((bunch, i) => (
         <div key={bunch.items[0]?.id} className={cn(i > 0 && "border-t border-border-color pt-3")}>
-          {group.bunches.length > 1 && (
+          {mixed && (
             <div className="mb-2">
               <StatusBadge status={bunch.status} />
             </div>
@@ -279,7 +301,6 @@ function GroupCard({ group, sharedPages }: { group: ContentGroup; sharedPages: (
           <BunchView bunch={bunch} group={group} sharedPages={sharedPages} />
         </div>
       ))}
-      <TechnicalDetails items={group.bunches.flatMap((b) => b.items)} />
     </Card>
   );
 }
@@ -310,7 +331,7 @@ export function PageResultView({ result, sharedPages }: { result: PageResult; sh
 
       {pageFinding && (
         <section className="flex flex-col gap-2">
-          <h3 className="text-sm font-semibold text-subtle-text">Page</h3>
+          <h3 className="text-md font-semibold">Page</h3>
           <PageFinding item={pageFinding}>
             {countChanges(result.components) > 0 && <ComponentChangesList result={result} />}
           </PageFinding>
@@ -318,9 +339,9 @@ export function PageResultView({ result, sharedPages }: { result: PageResult; sh
       )}
       {groups.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h3 className="text-sm font-semibold text-subtle-text">Content on the page</h3>
+          <h3 className="text-md font-semibold">Content on the page</h3>
           {groups.map((group) => (
-            <GroupCard key={group.key} group={group} sharedPages={(id) => sharedPages?.(id) ?? 1} />
+            <GroupCard key={group.key} group={group} sitePath={result.page.sitePath} sharedPages={(id) => sharedPages?.(id) ?? 1} />
           ))}
         </section>
       )}
@@ -337,8 +358,8 @@ export function PageResultView({ result, sharedPages }: { result: PageResult; sh
       )}
 
       {upToDate.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-sm text-subtle-text">
+        <details className="rounded-xl border border-border-color bg-body-bg px-4 py-3">
+          <summary className="cursor-pointer text-base font-semibold text-success-fg">
             Show what is already live ({upToDate.length})
           </summary>
           <ul className="mt-2 flex flex-col gap-1">
@@ -356,7 +377,7 @@ export function PageResultView({ result, sharedPages }: { result: PageResult; sh
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-color pt-3">
         <span className="text-xs text-subtle-text">
-          Checked at {new Date(result.checkedAt).toLocaleTimeString()}. Just published? Wait 90 seconds and check again.
+          Checked at {new Date(result.checkedAt).toLocaleTimeString()}. Just published? Check again when the publish has finished.
           Personalized versions aren&apos;t checked.
         </span>
         <Button size="xs" variant="outline" onClick={() => void copy()}>
@@ -368,7 +389,7 @@ export function PageResultView({ result, sharedPages }: { result: PageResult; sh
         <textarea
           readOnly
           aria-label="Report"
-          className="h-40 w-full rounded border border-border-color p-2 text-xs"
+          className="h-40 w-full rounded-lg border border-border-color bg-subtle-bg p-3 text-xs"
           value={report}
         />
       )}
